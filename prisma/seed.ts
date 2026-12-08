@@ -19,6 +19,12 @@ function daysAgo(days: number, hoursOffset = 0): Date {
 }
 
 async function main() {
+  const existingUsers = await prisma.user.count();
+  if (existingUsers > 0 && process.env.FORCE_SEED !== 'true') {
+    console.log('Database already seeded. Skipping (set FORCE_SEED=true to re-seed).');
+    return;
+  }
+
   console.log('Seeding IntentFlow AI database...');
 
   // Clean existing data in dependency order
