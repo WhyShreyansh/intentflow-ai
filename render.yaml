@@ -1,7 +1,6 @@
 databases:
   - name: intentflow-db
     databaseName: intentflow_ai
-    user: postgres
     plan: free
 
 services:
