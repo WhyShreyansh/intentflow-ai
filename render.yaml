@@ -8,7 +8,7 @@ services:
     name: intentflow-ai-api
     runtime: node
     plan: free
-    buildCommand: npm install && npm run db:generate && npm --workspace=server run build
+    buildCommand: npm install --include=dev && npm run db:generate && npm --workspace=server run build
     startCommand: npx prisma db push --schema=prisma/schema.prisma && npx tsx prisma/seed.ts && npm --workspace=server run start
     envVars:
       - key: NODE_ENV
@@ -27,7 +27,7 @@ services:
   - type: web
     name: intentflow-ai-web
     runtime: static
-    buildCommand: npm install && npm --workspace=client run build
+    buildCommand: npm install --include=dev && npm --workspace=client run build
     staticPublishPath: client/dist
     routes:
       - type: rewrite
