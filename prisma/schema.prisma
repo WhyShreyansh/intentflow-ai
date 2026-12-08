@@ -1,0 +1,348 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// AUTHENTICATION & RBAC
+// ==========================================
+
+model Role {
+  id          String           @id @default(cuid())
+  name        String           @unique // Admin, Manager, Analyst, Viewer
+  description String?
+  users       User[]
+  permissions RolePermission[]
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String           @id @default(cuid())
+  code        String           @unique // e.g. "orders:read", "reports:generate", "orders:write"
+  name        String
+  description String?
+  roles       RolePermission[]
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  id           String     @id @default(cuid())
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  createdAt    DateTime   @default(now())
+
+  @@unique([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model User {
+  id           String              @id @default(cuid())
+  email        String              @unique
+  passwordHash String
+  name         String
+  avatarUrl    String?
+  isActive     Boolean             @default(true)
+  roleId       String
+  role         Role                @relation(fields: [roleId], references: [id])
+  workflows    Workflow[]
+  executions   WorkflowExecution[]
+  auditLogs    AuditLog[]
+  reports      GeneratedReport[]
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+
+  @@index([email])
+  @@index([roleId])
+  @@map("users")
+}
+
+// ==========================================
+// E-COMMERCE DOMAIN DATA
+// ==========================================
+
+model Category {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  slug        String    @unique
+  description String?
+  products    Product[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@map("categories")
+}
+
+model Product {
+  id          String      @id @default(cuid())
+  sku         String      @unique
+  name        String
+  description String?
+  price       Float
+  cost        Float
+  stock       Int         @default(0)
+  status      String      @default("active") // active, low_stock, discontinued
+  categoryId  String
+  category    Category    @relation(fields: [categoryId], references: [id])
+  orderItems  OrderItem[]
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@index([categoryId])
+  @@index([sku])
+  @@map("products")
+}
+
+model Customer {
+  id          String    @id @default(cuid())
+  email       String    @unique
+  name        String
+  phone       String?
+  city        String?
+  country     String    @default("US")
+  segment     String    @default("standard") // vip, standard, at_risk
+  totalSpent  Float     @default(0)
+  lastOrderAt DateTime?
+  orders      Order[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([email])
+  @@index([lastOrderAt])
+  @@map("customers")
+}
+
+model Order {
+  id          String      @id @default(cuid())
+  orderNumber String      @unique
+  customerId  String
+  customer    Customer    @relation(fields: [customerId], references: [id])
+  status      String      @default("pending") // pending, processing, completed, cancelled, refunded
+  totalAmount Float
+  currency    String      @default("USD")
+  notes       String?
+  placedAt    DateTime    @default(now())
+  items       OrderItem[]
+  payments    Payment[]
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@index([customerId])
+  @@index([status])
+  @@index([placedAt])
+  @@map("orders")
+}
+
+model OrderItem {
+  id        String   @id @default(cuid())
+  orderId   String
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product  @relation(fields: [productId], references: [id])
+  quantity  Int
+  unitPrice Float
+  subtotal  Float
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([orderId])
+  @@index([productId])
+  @@map("order_items")
+}
+
+model Payment {
+  id            String   @id @default(cuid())
+  transactionId String   @unique
+  orderId       String
+  order         Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  amount        Float
+  currency      String   @default("USD")
+  method        String   // card, bank_transfer, wallet, paypal
+  status        String   // succeeded, failed, pending, refunded
+  failureReason String?
+  processedAt   DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([orderId])
+  @@index([status])
+  @@index([processedAt])
+  @@map("payments")
+}
+
+// ==========================================
+// INTENTFLOW AI WORKFLOW & EXECUTION ENGINE
+// ==========================================
+
+model Workflow {
+  id          String              @id @default(cuid())
+  name        String
+  description String?
+  intent      String
+  domain      String              @default("ecommerce")
+  isTemplate  Boolean             @default(false)
+  schedule    String?             // Optional cron expression
+  createdById String
+  createdBy   User                @relation(fields: [createdById], references: [id])
+  steps       WorkflowStep[]
+  executions  WorkflowExecution[]
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  @@index([intent])
+  @@index([createdById])
+  @@map("workflows")
+}
+
+model WorkflowStep {
+  id                   String             @id @default(cuid())
+  workflowId           String
+  workflow             Workflow           @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  stepOrder            Int
+  action               String             // Allowlisted action identifier
+  label                String
+  description          String?
+  parameters           Json               @default("{}")
+  dependsOnStep        Int?               // Optional dependency stepOrder
+  condition            Json?              // Optional conditional execution rule
+  requiresConfirmation Boolean            @default(false)
+  stepLogs             ExecutionStepLog[]
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  @@unique([workflowId, stepOrder])
+  @@index([workflowId])
+  @@map("workflow_steps")
+}
+
+model WorkflowExecution {
+  id                  String             @id @default(cuid())
+  workflowId          String
+  workflow            Workflow           @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  userId              String
+  user                User               @relation(fields: [userId], references: [id])
+  originalPrompt      String
+  interpretedIntent   String
+  aiExplanation       String?
+  status              String             @default("pending") // pending, awaiting_approval, running, completed, failed, cancelled
+  currentStep         Int                @default(0)
+  totalSteps          Int                @default(0)
+  progress            Int                @default(0)
+  estimatedDurationMs Int?
+  durationMs          Int?
+  idempotencyKey      String?            @unique
+  resultSummary       String?
+  resultData          Json?
+  errorMessage        String?
+  startedAt           DateTime?
+  completedAt         DateTime?
+  stepLogs            ExecutionStepLog[]
+  reports             GeneratedReport[]
+  auditLogs           AuditLog[]
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  @@index([workflowId])
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("workflow_executions")
+}
+
+model ExecutionStepLog {
+  id           String            @id @default(cuid())
+  executionId  String
+  execution    WorkflowExecution @relation(fields: [executionId], references: [id], onDelete: Cascade)
+  stepId       String?
+  step         WorkflowStep?     @relation(fields: [stepId], references: [id], onDelete: SetNull)
+  stepOrder    Int
+  action       String
+  status       String            // pending, running, awaiting_approval, completed, failed, skipped
+  attempt      Int               @default(1)
+  inputParams  Json              @default("{}")
+  outputResult Json?
+  errorMessage String?
+  durationMs   Int?
+  startedAt    DateTime?
+  completedAt  DateTime?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  @@index([executionId])
+  @@index([status])
+  @@map("execution_step_logs")
+}
+
+model AuditLog {
+  id                 String             @id @default(cuid())
+  userId             String
+  user               User               @relation(fields: [userId], references: [id])
+  executionId        String?
+  execution          WorkflowExecution? @relation(fields: [executionId], references: [id], onDelete: SetNull)
+  originalPrompt     String?
+  interpretedIntent  String?
+  workflowSnapshot   Json?
+  action             String
+  permissionDecision String             // allowed, denied, approval_required, approved
+  status             String             // success, failed, blocked, cancelled
+  details            Json?
+  errorMessage       String?
+  ipAddress          String?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  @@index([userId])
+  @@index([executionId])
+  @@index([action])
+  @@index([status])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model GeneratedReport {
+  id          String             @id @default(cuid())
+  title       String
+  reportType  String             // product_performance, failed_payments, pending_orders, sales_summary, inactive_customers, custom
+  format      String             // pdf, csv
+  fileName    String
+  filePath    String
+  fileSize    Int                @default(0)
+  recordCount Int                @default(0)
+  metadata    Json?
+  executionId String?
+  execution   WorkflowExecution? @relation(fields: [executionId], references: [id], onDelete: SetNull)
+  createdById String
+  createdBy   User               @relation(fields: [createdById], references: [id])
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@index([createdById])
+  @@index([executionId])
+  @@map("generated_reports")
+}
+
+model Integration {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  provider    String    // shopify, stripe, slack, sendgrid, postgres_local
+  category    String    // ecommerce, payments, notifications, database
+  status      String    @default("connected") // connected, disconnected, error
+  description String?
+  config      Json      @default("{}")
+  lastSyncAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@map("integrations")
+}
